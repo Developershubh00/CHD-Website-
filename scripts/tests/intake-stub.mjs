@@ -65,7 +65,14 @@ const next = (key) => { // a list of canned replies; the last one repeats
   state[key] = (state[key] || 0) + 1; fs.writeFileSync(H + '/state.json', JSON.stringify(state));
   return seq[Math.min(state[key], seq.length) - 1];
 };
-if (sc.curlFailMatch && url.includes(sc.curlFailMatch)) { process.stderr.write('curl: (35) simulated failure\\n'); process.exit(35); }
+const maxTime = args[args.indexOf('--max-time') + 1]; // seconds per try, as the pipeline asked for
+if (sc.curlFailMatch && url.includes(sc.curlFailMatch)) { // curlFailTimes: fail only the first N matching calls
+  state.curlFails = (state.curlFails || 0) + 1; fs.writeFileSync(H + '/state.json', JSON.stringify(state));
+  if (!sc.curlFailTimes || state.curlFails <= sc.curlFailTimes) {
+    log({ curlFail: new URL(url).pathname, maxTime });
+    process.stderr.write('curl: (35) simulated failure\\n'); process.exit(35);
+  }
+}
 
 if (url.startsWith('https://bridge.example.invalid')) {
   const req = JSON.parse(body);
@@ -85,13 +92,13 @@ if (url.startsWith('https://bridge.example.invalid')) {
 const m = new URL(url).pathname.match(/^\\/v1beta\\/models(?:\\/([^:]+):(\\w+))?$/);
 if (!m) return out({ error: { code: 404, message: 'stub: unknown url' } });
 if (!m[1]) {
-  log({ gemini: 'list' });
+  log({ gemini: 'list', maxTime });
   const ls = next('list'); // optional per-call sequence, e.g. [{}, { error }] = the 2nd listing fails
   if (ls && ls.error) return out({ error: ls.error });
   return sc.listError ? out({ error: sc.listError }) : out({ models: sc.models.map((n) => ({ name: 'models/' + n })) });
 }
 const model = m[1], method = m[2];
-log({ gemini: method, model });
+log({ gemini: method, model, maxTime });
 if (method === 'countTokens') return out((sc.count || {})[model] || { totalTokens: 1 });
 if (method === 'generateContent') {
   const text = (JSON.parse(body).contents[0].parts[0] || {}).text || '';
@@ -362,6 +369,38 @@ try {
     t.hasNot(r.out, 'analysis model');
     t.hasNot(r.out, 'busy (503)', 'the ping is not retried');
     t.eq(textCalls(r).length, 1, 'exactly one text call');
+  });
+
+  const fails = (r) => r.requests.filter((q) => q.curlFail);
+  await scenario('an empty run whose credit ping gets no reply gives up quickly: 60 s per try, one retry, exit 0, says the check was skipped', (t) => {
+    const r = run({ ...base(1), board: onBoard, curlFailMatch: 'gemini-flash-latest:generateContent' }, { args: ['--quiet-empty'] });
+    t.eq(r.code, 0);
+    t.has(r.out, 'intake: NO NEW DESIGNS');
+    t.has(r.out, 'intake: credit check skipped - Gemini did not answer (no reply within 60s, or the connection failed); the next run checks again');
+    t.has(r.out, 'http request failed, retrying in 15s (1/1)');
+    t.hasNot(r.out, 'retrying in 30s', 'no second retry');
+    t.hasNot(r.out, KEY, 'the Gemini key leaked');
+    t.eq(fails(r).map((q) => q.maxTime), ['60', '60'], 'two tries of at most 60 s each');
+    t.eq(textCalls(r).length, 0, 'no other text model is tried after a request that got no reply');
+    const lists = r.requests.filter((q) => q.gemini === 'list');
+    t.eq(lists.map((q) => q.maxTime), ['600', '60'], 'the startup listing keeps the patient setting, the credit check its own');
+    t.eq(r.notify.length, 0);
+  });
+
+  await scenario('a credit ping that gets no reply once and then answers still catches depleted credits', (t) => {
+    const r = run({ ...base(1), board: onBoard, textError: CREDITS, curlFailMatch: 'gemini-flash-latest:generateContent', curlFailTimes: 1 });
+    t.eq(r.code, 2);
+    t.has(r.out, 'http request failed, retrying in 15s (1/1)');
+    t.has(r.out, 'intake: STOPPED - GEMINI_BILLING');
+    t.has(r.out, 'intake: billing alert emailed');
+    t.hasNot(r.out, 'credit check skipped');
+  });
+
+  await scenario('real work keeps the patient settings: 10 minutes per try, 4 retries', (t) => {
+    const r = run({ ...base(), curlFailMatch: 'gemini-3-pro-image:generateContent' });
+    t.has(r.out, 'retrying in 120s (4/4)');
+    t.ok(fails(r).length >= 5 && fails(r).every((q) => q.maxTime === '600'), `every image try waits up to 600 s (got ${JSON.stringify(fails(r).map((q) => q.maxTime))})`);
+    t.ok(r.requests.filter((q) => q.gemini).every((q) => q.maxTime === '600'), 'every call of a run that needed the analysis model keeps 600 s');
   });
 
   await scenario('an empty run still warns about depleted credits (STOPPED, billing alert e-mail, exit 2)', (t) => {

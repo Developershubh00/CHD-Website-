@@ -217,15 +217,18 @@ const redact = (text) => {
 // All HTTP goes through curl: bun's native fetch gets connection resets
 // behind the sandbox egress proxy, curl is reliable there.
 import { execFileSync } from 'child_process';
-function curlJson(url, body) {
-  const args = ['-sL', '--max-time', '600', '-H', 'Content-Type: application/json'];
+// `maxTime` (seconds per try) and `waits` (pauses between tries; their count
+// is the number of retries) default to the patient settings real work needs -
+// a picture can take minutes. A quick check passes tighter ones.
+function curlJson(url, body, { maxTime = 600, waits = [15, 30, 60, 120] } = {}) {
+  const args = ['-sL', '--max-time', String(maxTime), '-H', 'Content-Type: application/json'];
   if (body !== undefined) args.push('--data-binary', '@-');
   args.push(url);
   // Apps Script exec URLs intermittently answer with an HTML 404 page
   // instead of running the app (cold starts / transient Google errors), and
   // the proxy occasionally drops a connection. Neither means the request
-  // was executed, so retrying is safe. 3 tries with growing waits.
-  const WAITS = [15, 30, 60, 120]; // flaky bursts can outlast a minute - ride them out
+  // was executed, so retrying is safe. By default 4 retries with growing waits.
+  const WAITS = waits; // flaky bursts can outlast a minute - ride them out
   for (let attempt = 1; ; attempt++) {
     let out;
     try {
@@ -265,8 +268,8 @@ const geminiVersion = (n) => parseFloat((n.match(/gemini-([\d.]+)/) || [])[1] ||
 
 // The key's model list, in one page (the API default is 50 and this key has
 // more); a failed call is reported as such instead of looking like "no models".
-function geminiModelNames() {
-  const listing = curlJson(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key=${GEMINI_KEY}`);
+function geminiModelNames(http) {
+  const listing = curlJson(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key=${GEMINI_KEY}`, undefined, http);
   if (listing.error) {
     if (isBillingError(listing.error)) throw new Error(`GEMINI_BILLING: ${JSON.stringify(listing.error).slice(0, 200)}`);
     throw new Error(`could not list Gemini models: ${redact(JSON.stringify(listing.error)).slice(0, 300)}`);
@@ -363,17 +366,25 @@ function geminiTextModel() {
 // of credits, otherwise null. A model refused outright (400/403/404, e.g. a
 // mistyped GEMINI_TEXT_MODEL) is skipped for the next candidate; busy, network
 // or any other error ends the check - the next run looks again.
+// Each call waits at most PROBE_HTTP.maxTime seconds and is retried once: with
+// the default 10-minute, 4-retry settings, one Google request that never
+// answered kept an empty run going for close to an hour (23 Nov 2026). Depleted
+// credits are a fast 429 reply, so a request that hangs is no evidence of them.
+const PROBE_HTTP = { maxTime: 60, waits: [15] };
 function billingProbe() {
   try {
-    for (const model of textModelCandidates(geminiModelNames())) {
+    for (const model of textModelCandidates(geminiModelNames(PROBE_HTTP))) {
       const body = curlJson(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_KEY}`,
-        { contents: [{ parts: [{ text: 'Reply with the single word: ok' }] }] });
+        { contents: [{ parts: [{ text: 'Reply with the single word: ok' }] }] }, PROBE_HTTP);
       if (body.error && isBillingError(body.error)) return `GEMINI_BILLING: ${JSON.stringify(body.error).slice(0, 200)}`;
       if (!(body.error && [400, 403, 404].includes(Number(body.error.code)))) return null;
     }
     return null;
   } catch (e) {
-    return /GEMINI_BILLING/.test(String(e.message)) ? String(e.message).slice(0, 220) : null;
+    if (/GEMINI_BILLING/.test(String(e.message))) return String(e.message).slice(0, 220);
+    const why = /Command failed/.test(String(e.message)) ? `no reply within ${PROBE_HTTP.maxTime}s, or the connection failed` : redact(String(e.message)).slice(0, 120);
+    console.log(`intake: credit check skipped - Gemini did not answer (${why}); the next run checks again`);
+    return null;
   }
 }
 

@@ -66,7 +66,11 @@ Generates lifestyle images for new submissions and REDO rows.
    model list could not be fetched) when the first pending design needed
    one. The analysis model is picked only then; a run that never needed it
    (nothing to do, or only broken rows) sends one quick ping instead, just
-   to catch depleted credits.
+   to catch depleted credits. That ping waits at most 60 s and is retried
+   once; if Google still does not answer, the log says `intake: credit
+   check skipped - Gemini did not answer (...)` and the run ends normally.
+   Not a fault - the next run checks again (depleted credits are a fast
+   reply, never a hang).
    Nothing was generated or paid for; every pending design stays pending
    and the next run retries it. Report it - it is Google-side congestion,
    not a pipeline fault.
