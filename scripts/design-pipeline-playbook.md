@@ -29,22 +29,26 @@ Generates lifestyle images for new submissions and REDO rows.
    stash safely first).
 2. Confirm env vars: `CHD_BRIDGE_URL`, `CHD_BRIDGE_TOKEN`,
    `GEMINI_API_KEY`. Missing → STOP and report which.
-   (`GEMINI_IMAGE_MODEL` is optional. By default images are made by the
-   Pro image model, picked automatically and logged as
-   `intake: image model gemini-3-pro-image (pro)`. Setting the variable
-   pins a model, e.g. `gemini-3.1-flash-image` to roll back to Flash.)
+   (`GEMINI_IMAGE_MODEL` is optional. By default images are made by
+   Nano Banana 3, picked automatically and logged as
+   `intake: image model gemini-nano-banana-3 (nano-banana)`; a newer
+   numbered Nano Banana (3.1, 4, ...) is picked up the same way. Setting
+   the variable pins a model, e.g. `gemini-3-pro-image` to roll back to
+   Nano Banana Pro, or `gemini-3.1-flash-image` for Flash.)
 3. `bun install` only if node_modules is missing or sharp fails to load.
 4. `bun scripts/design-pipeline.mjs intake` in the background; monitor to
-   completion. Large batches take hours (roughly 2-5 min per design on
-   Flash; Pro is a little slower - re-measure) - never stop it early.
+   completion. Large batches take hours (on 20 Dec 2026, 11 designs on Pro
+   took about 19 min including retries; one Nano Banana 3 generation took
+   about 20 s - re-measure) - never stop it early.
 5. Per-design `FAILED` lines are normal (retried next run). If the
    process dies before `intake: done`, re-run once.
 6. The script emails the team itself: images ready / nothing submitted /
    action needed (bad files, category checks) / billing stopped. If it
    logs "notification skipped", mention that in your report.
-7. If the log says `WARNING no usable Pro image model - FELL BACK to ...`,
-   the designs of that run were made with the Flash model and the team
-   email says so - mention it in your report.
+7. If the log says `WARNING no usable Nano Banana 3 model - FELL BACK to ...`,
+   the designs of that run were made with the fallback model it names
+   (Pro first, then Flash) and the team email says so - mention it in
+   your report.
    `intake: STOPPED - GEMINI_IMAGE_MODEL "..." is not in this API key's model
    list` (exit code 3) means the override is mistyped or retired: nothing
    can be retried, report it. `intake: STOPPED - Gemini stayed overloaded

@@ -23,8 +23,8 @@
  * (scripts/chd-pipeline-bridge.gs) so no Google credentials live here.
  *
  * Env: CHD_BRIDGE_URL, CHD_BRIDGE_TOKEN, GEMINI_API_KEY
- *      GEMINI_IMAGE_MODEL, GEMINI_TEXT_MODEL (optional overrides; images default to the
- *      Pro image model, e.g. GEMINI_IMAGE_MODEL=gemini-3.1-flash-image pins Flash)
+ *      GEMINI_IMAGE_MODEL, GEMINI_TEXT_MODEL (optional overrides; images default to
+ *      Nano Banana 3, e.g. GEMINI_IMAGE_MODEL=gemini-3-pro-image pins Nano Banana Pro)
  *
  * Usage (from the repo root):
  *   bun scripts/design-pipeline.mjs intake
@@ -279,13 +279,14 @@ function geminiModelNames(http) {
   return names;
 }
 
-// Images are made by the Pro image model (gemini-3-pro-image, "Nano Banana
-// Pro"). If no Pro model is listed and countable on the key, it falls back to
-// Flash and says so loudly (log line + a note in the team email). A Pro model
-// that passes the free existence check but then fails to generate is NOT
-// swapped out - those designs fail and are retried at the next run.
-// GEMINI_IMAGE_MODEL pins a specific model (e.g. gemini-3.1-flash-image to
-// roll back); it must exist in the key's model list but is not probed.
+// Images are made by Nano Banana 3 (gemini-nano-banana-3; a newer numbered
+// Nano Banana is picked up automatically). If it is not listed and countable
+// on the key, the pipeline falls back to Pro (gemini-3-pro-image, "Nano Banana
+// Pro"), then Flash, and says so loudly (log line + a note in the team email).
+// A model that passes the free existence check but then fails to generate is
+// NOT swapped out - those designs fail and are retried at the next run.
+// GEMINI_IMAGE_MODEL pins a specific model (e.g. gemini-3-pro-image to roll
+// back to Pro); it must exist in the key's model list but is not probed.
 async function geminiImageModel() {
   const names = geminiModelNames();
   return chooseImageModel(names, {
@@ -770,7 +771,7 @@ async function intake({ quietEmpty = false } = {}) {
     return textModel;
   };
   if (imageChoice.fellBack) {
-    console.log(`intake: WARNING no usable Pro image model - FELL BACK to ${model}` +
+    console.log(`intake: WARNING no usable Nano Banana 3 model - FELL BACK to ${model}` +
       (imageChoice.skipped.length ? ` (not usable: ${imageChoice.skipped.join(', ')})` : ''));
   }
 
@@ -992,7 +993,7 @@ async function intake({ quietEmpty = false } = {}) {
           `or REDO with remarks to regenerate tonight. The Remarks column shows each image's ` +
           `automatic quality check and the image model that made it as [auto-check N/10 | model ...].` +
           (imageChoice.fellBack
-            ? `\n\nNote: the Pro image model was not available on this run, so these images were made with ${model} instead.`
+            ? `\n\nNote: the Nano Banana 3 image model was not available on this run, so these images were made with ${model} instead.`
             : '') +
           (transient.length
             ? `\n\nNote: ${transient.length} design(s) hit a temporary error this run and will be retried automatically at the next check: ${transient.map((f) => f.style).join(', ')}.`

@@ -118,7 +118,7 @@ out({ error: { code: 404, message: 'stub: method' } });
 const LIVE = [
   'gemini-2.5-pro', 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-image', 'gemini-3-pro-image-preview',
   'gemini-3-pro-image', 'nano-banana-pro-preview', 'gemini-3.1-flash-image-preview', 'gemini-3.1-flash-image',
-  'gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'imagen-4.0-generate-001',
+  'gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'imagen-4.0-generate-001',
 ];
 const HDR = ['Timestamp', 'Email address', 'Category', 'Style number', 'Description', 'Technique', 'Content', 'Size', 'Season', 'Notes', 'Front image', 'Back image', 'Close-up image', 'Your name'];
 const row = (style) => ['2026-10-22', 'a@b.c', 'Cushions', style, 'CUSHION cover', 'Woven', '100% cotton', '18X18', 'SS26', '', 'https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz', '', '', 'Designer'];
@@ -162,7 +162,7 @@ function run(scenario, { env = {}, args = [] } = {}) {
     waits: lines('waits.log').map(Number),
   };
 }
-const imageCalls = (r) => r.requests.filter((q) => q.gemini === 'generateContent' && /image/.test(q.model));
+const imageCalls = (r) => r.requests.filter((q) => q.gemini === 'generateContent' && /image|nano-banana/.test(q.model));
 const remark = (r) => (r.writes.find((w) => w.rows)?.rows?.[0]?.[7]) || '';
 
 const results = [];
@@ -186,42 +186,46 @@ async function scenario(name, fn) {
 }
 
 try {
-  await scenario('normal day: Pro is picked, logged, used for every image call, and named in the board remark and e-mail', (t) => {
+  await scenario('normal day: Nano Banana 3 is picked, logged, used for every image call, and named in the board remark and e-mail', (t) => {
     const r = run(base());
     t.eq(r.code, 0);
-    t.has(r.out, 'intake: image model gemini-3-pro-image (pro)');
+    t.has(r.out, 'intake: image model gemini-nano-banana-3 (nano-banana)');
     t.hasNot(r.out, 'WARNING');
     t.has(r.out, 'intake: done, 1 design(s) sent for review');
-    t.ok(imageCalls(r).length >= 1 && imageCalls(r).every((q) => q.model === 'gemini-3-pro-image'), 'every image generation call uses gemini-3-pro-image');
-    t.has(remark(r), '[auto-check 8/10 | model gemini-3-pro-image]');
+    t.ok(imageCalls(r).length >= 1 && imageCalls(r).every((q) => q.model === 'gemini-nano-banana-3'), 'every image generation call uses gemini-nano-banana-3');
+    t.has(remark(r), '[auto-check 8/10 | model gemini-nano-banana-3]');
     t.has(r.notify[0]?.subject || '', '1 lifestyle image(s) ready for review');
     t.hasNot(r.notify[0]?.body || '', 'was not available');
   });
 
-  await scenario('Pro id answers 404 -> the Pro preview is used (still Pro, no warning)', (t) => {
-    const r = run({ ...base(), count: { 'gemini-3-pro-image': nf('gemini-3-pro-image') } });
-    t.has(r.out, 'intake: image model gemini-3-pro-image-preview (pro-preview)');
-    t.hasNot(r.out, 'WARNING');
-    t.has(r.out, 'image model gemini-3-pro-image not usable on this key (HTTP 404');
+  await scenario('Nano Banana 3 answers 404 -> falls back to Pro, says so in the log, the remark and the team e-mail', (t) => {
+    const r = run({ ...base(), count: { 'gemini-nano-banana-3': nf('gemini-nano-banana-3') } });
+    t.eq(r.code, 0);
+    t.has(r.out, 'image model gemini-nano-banana-3 not usable on this key (HTTP 404');
+    t.has(r.out, 'intake: image model gemini-3-pro-image (pro)');
+    t.has(r.out, 'intake: WARNING no usable Nano Banana 3 model - FELL BACK to gemini-3-pro-image (not usable: gemini-nano-banana-3)');
+    t.ok(imageCalls(r).length >= 1 && imageCalls(r).every((q) => q.model === 'gemini-3-pro-image'), 'every image generation call uses the Pro fallback');
+    t.has(remark(r), '| model gemini-3-pro-image]');
+    t.has(r.notify[0]?.body || '', 'the Nano Banana 3 image model was not available on this run, so these images were made with gemini-3-pro-image');
   });
 
-  await scenario('no usable Pro model -> falls back to Flash, says so in the log, the remark and the team e-mail', (t) => {
-    const r = run({ ...base(), count: { 'gemini-3-pro-image': nf('a'), 'gemini-3-pro-image-preview': nf('b') } });
+  await scenario('no usable Nano Banana 3 or Pro model -> falls back to Flash and names every model it skipped', (t) => {
+    const r = run({ ...base(), count: { 'gemini-nano-banana-3': nf('n'), 'gemini-3-pro-image': nf('a'), 'gemini-3-pro-image-preview': nf('b') } });
     t.eq(r.code, 0);
     t.has(r.out, 'intake: image model gemini-3.1-flash-image (flash)');
-    t.has(r.out, 'intake: WARNING no usable Pro image model - FELL BACK to gemini-3.1-flash-image (not usable: gemini-3-pro-image, gemini-3-pro-image-preview)');
+    t.has(r.out, 'intake: WARNING no usable Nano Banana 3 model - FELL BACK to gemini-3.1-flash-image (not usable: gemini-nano-banana-3, gemini-3-pro-image, gemini-3-pro-image-preview)');
     t.has(remark(r), '| model gemini-3.1-flash-image]');
-    t.has(r.notify[0]?.body || '', 'the Pro image model was not available on this run, so these images were made with gemini-3.1-flash-image');
+    t.has(r.notify[0]?.body || '', 'the Nano Banana 3 image model was not available on this run, so these images were made with gemini-3.1-flash-image');
   });
 
-  await scenario('a busy blip while checking Pro does NOT demote it to Flash', (t) => {
-    const r = run({ ...base(), count: { 'gemini-3-pro-image': busy } });
-    t.has(r.out, 'intake: image model gemini-3-pro-image (pro)');
+  await scenario('a busy blip while checking Nano Banana 3 does NOT demote it to Pro', (t) => {
+    const r = run({ ...base(), count: { 'gemini-nano-banana-3': busy } });
+    t.has(r.out, 'intake: image model gemini-nano-banana-3 (nano-banana)');
     t.hasNot(r.out, 'WARNING');
   });
 
   await scenario('credits depleted while checking the model -> STOPPED, billing alert e-mail, exit 2', (t) => {
-    const r = run({ ...base(), count: { 'gemini-3-pro-image': { error: CREDITS } } });
+    const r = run({ ...base(), count: { 'gemini-nano-banana-3': { error: CREDITS } } });
     t.eq(r.code, 2);
     t.has(r.out, 'intake: STOPPED - GEMINI_BILLING');
     t.has(r.out, 'intake: billing alert emailed');
@@ -230,7 +234,7 @@ try {
   });
 
   await scenario('the 11 AM --quiet-empty recheck stops on billing too, but sends no alert', (t) => {
-    const r = run({ ...base(), count: { 'gemini-3-pro-image': { error: CREDITS } } }, { args: ['--quiet-empty'] });
+    const r = run({ ...base(), count: { 'gemini-nano-banana-3': { error: CREDITS } } }, { args: ['--quiet-empty'] });
     t.eq(r.code, 2);
     t.has(r.out, 'intake: STOPPED - GEMINI_BILLING');
     t.eq(r.notify.length, 0);
@@ -266,7 +270,7 @@ try {
   });
 
   await scenario('a plain quota 429 ("check your plan and billing details") backs off and succeeds - it is NOT treated as depleted credits', (t) => {
-    const r = run({ ...base(), 'gen:gemini-3-pro-image': [QUOTA, okImage] });
+    const r = run({ ...base(), 'gen:gemini-nano-banana-3': [QUOTA, okImage] });
     t.eq(r.code, 0);
     t.hasNot(r.out, 'GEMINI_BILLING');
     t.has(r.out, 'busy (429), waiting 30s then retrying (1/4)');
@@ -282,10 +286,10 @@ try {
     t.eq(imageCalls(r).length, 0);
   });
 
-  await scenario('a valid GEMINI_IMAGE_MODEL pins the model (the rollback to Flash)', (t) => {
-    const r = run(base(), { env: { GEMINI_IMAGE_MODEL: ' models/gemini-3.1-flash-image ' } });
-    t.has(r.out, 'intake: image model gemini-3.1-flash-image (override)');
-    t.ok(imageCalls(r).every((q) => q.model === 'gemini-3.1-flash-image'));
+  await scenario('a valid GEMINI_IMAGE_MODEL pins the model (the rollback to Nano Banana Pro)', (t) => {
+    const r = run(base(), { env: { GEMINI_IMAGE_MODEL: ' models/gemini-3-pro-image ' } });
+    t.has(r.out, 'intake: image model gemini-3-pro-image (override)');
+    t.ok(imageCalls(r).length >= 1 && imageCalls(r).every((q) => q.model === 'gemini-3-pro-image'));
     t.hasNot(r.out, 'WARNING');
   });
 
@@ -296,11 +300,11 @@ try {
   });
 
   await scenario('the Gemini key and the bridge token never appear in the output (permanent curl failure, 403 text that echoes the key)', (t) => {
-    const a = run({ ...base(), curlFailMatch: 'gemini-3-pro-image:generateContent' });
+    const a = run({ ...base(), curlFailMatch: 'gemini-nano-banana-3:generateContent' });
     t.has(a.out, 'intake: FAILED CHD-CH-2401');
     t.hasNot(a.out, KEY, 'the Gemini key leaked');
     t.hasNot(a.out, TOKEN, 'the bridge token leaked');
-    const b = run({ ...base(), count: { 'gemini-3-pro-image': { error: { code: 403, message: `Permission denied: Consumer 'api_key:${KEY}' has been suspended.`, status: 'PERMISSION_DENIED' } } } });
+    const b = run({ ...base(), count: { 'gemini-nano-banana-3': { error: { code: 403, message: `Permission denied: Consumer 'api_key:${KEY}' has been suspended.`, status: 'PERMISSION_DENIED' } } } });
     t.has(b.out, 'not usable on this key (HTTP 403');
     t.hasNot(b.out, KEY, 'the Gemini key leaked through a 403 message');
     const c = run({ ...base(), curlFailMatch: 'countTokens' });
@@ -312,39 +316,39 @@ try {
     t.ok(r.requests.filter((q) => q.bridge).every((q) => q.tokenOk), 'every bridge call carries the token');
   });
 
-  await scenario('busy Pro: waits 30/60/120/180 s then gives up on that design after 5 calls (FAILED, retried next run)', (t) => {
-    const r = run({ ...base(), 'gen:gemini-3-pro-image': [busy] });
+  await scenario('busy image model: waits 30/60/120/180 s then gives up on that design after 5 calls (FAILED, retried next run)', (t) => {
+    const r = run({ ...base(), 'gen:gemini-nano-banana-3': [busy] });
     t.eq(r.waits, [30, 60, 120, 180]);
     t.eq(imageCalls(r).length, 5);
-    t.has(r.out, 'intake: FAILED CHD-CH-2401: gemini gemini-3-pro-image error');
+    t.has(r.out, 'intake: FAILED CHD-CH-2401: gemini gemini-nano-banana-3 error');
     t.has(r.out, 'intake: done, 0 design(s) sent for review');
   });
 
   await scenario('keeps the earlier attempt when a later one fails: the design is still sent, with its real score', (t) => {
-    const r = run({ ...base(), verify: { fidelity: 5, shape_ok: true, issues: ['stripes too thin'] }, 'gen:gemini-3-pro-image': [okImage, busy] });
+    const r = run({ ...base(), verify: { fidelity: 5, shape_ok: true, issues: ['stripes too thin'] }, 'gen:gemini-nano-banana-3': [okImage, busy] });
     t.has(r.out, 'attempt 2: generation failed');
     t.has(r.out, 'keeping the best earlier attempt');
     t.has(r.out, 'intake: done, 1 design(s) sent for review');
-    t.has(remark(r), '[auto-check 5/10 | model gemini-3-pro-image]');
+    t.has(remark(r), '[auto-check 5/10 | model gemini-nano-banana-3]');
   });
 
   await scenario('a reply without an image is retried (5 s) and then succeeds', (t) => {
     const empty = { candidates: [{ content: { parts: [{ text: 'sorry' }] }, finishReason: 'STOP' }] };
-    const r = run({ ...base(), 'gen:gemini-3-pro-image': [empty, empty, okImage] });
+    const r = run({ ...base(), 'gen:gemini-nano-banana-3': [empty, empty, okImage] });
     t.eq(r.waits, [5, 5]);
     t.has(r.out, 'intake: done, 1 design(s) sent for review');
   });
 
   await scenario('a safety-blocked reply is not retried', (t) => {
     const blocked = { candidates: [{ content: { parts: [] }, finishReason: 'IMAGE_SAFETY' }] };
-    const r = run({ ...base(), 'gen:gemini-3-pro-image': [blocked] });
+    const r = run({ ...base(), 'gen:gemini-nano-banana-3': [blocked] });
     t.eq(imageCalls(r).length, 1);
     t.eq(r.waits, []);
     t.has(r.out, 'intake: FAILED CHD-CH-2401');
   });
 
   await scenario('Gemini overloaded for 3 designs in a row -> the run stops and leaves the 4th and 5th for next time', (t) => {
-    const r = run({ ...base(5), 'gen:gemini-3-pro-image': [busy] });
+    const r = run({ ...base(5), 'gen:gemini-nano-banana-3': [busy] });
     t.eq(r.code, 0);
     t.has(r.out, 'intake: STOPPED - Gemini stayed overloaded for 3 designs in a row');
     t.eq(imageCalls(r).length, 15, '3 designs x 5 calls');
@@ -354,7 +358,7 @@ try {
 
   await scenario('one failure in between resets the overload count (fail, fail, succeed, fail, fail -> keeps going)', (t) => {
     // designs 1-2 fail on a permanent error (not "overloaded"), so the stop must not trigger
-    const r = run({ ...base(4), 'gen:gemini-3-pro-image': [{ error: { code: 400, message: 'Invalid argument' } }, { error: { code: 400, message: 'Invalid argument' } }, okImage] });
+    const r = run({ ...base(4), 'gen:gemini-nano-banana-3': [{ error: { code: 400, message: 'Invalid argument' } }, { error: { code: 400, message: 'Invalid argument' } }, okImage] });
     t.hasNot(r.out, 'stayed overloaded');
     t.has(r.out, 'NEW CHD-CH-2404');
   });
@@ -397,7 +401,7 @@ try {
   });
 
   await scenario('real work keeps the patient settings: 10 minutes per try, 4 retries', (t) => {
-    const r = run({ ...base(), curlFailMatch: 'gemini-3-pro-image:generateContent' });
+    const r = run({ ...base(), curlFailMatch: 'gemini-nano-banana-3:generateContent' });
     t.has(r.out, 'retrying in 120s (4/4)');
     t.ok(fails(r).length >= 5 && fails(r).every((q) => q.maxTime === '600'), `every image try waits up to 600 s (got ${JSON.stringify(fails(r).map((q) => q.maxTime))})`);
     t.ok(r.requests.filter((q) => q.gemini).every((q) => q.maxTime === '600'), 'every call of a run that needed the analysis model keeps 600 s');

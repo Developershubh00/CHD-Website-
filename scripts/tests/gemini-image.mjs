@@ -39,33 +39,55 @@ async function check(name, fn) {
   }
 }
 
-// The image models the project's API key listed on 2026-10-22, plus a few text models.
+// The image models the project's API key listed on 2026-12-21, plus a few text models.
 const LIVE = [
   'gemini-2.5-pro', 'gemini-flash-latest', 'gemini-2.5-flash-image', 'gemini-3-pro-image-preview', 'gemini-3-pro-image',
   'nano-banana-pro-preview', 'gemini-3.1-flash-image-preview', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image',
-  'gemini-nano-banana-2.1', 'imagen-4.0-generate-001',
+  'gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'imagen-4.0-generate-001',
 ];
 const without = (...drop) => LIVE.filter((n) => !drop.includes(n));
+const NB3 = 'gemini-nano-banana-3';
 const PRO = 'gemini-3-pro-image';
 
 // ------------------------------------------------------------------ model choice
-await check('the live model list picks the Pro image model', async (t) => {
+await check('the live model list picks Nano Banana 3', async (t) => {
   const c = await chooseImageModel(LIVE, {});
+  t.eq(c.model, NB3);
+  t.eq(c.tier, 'nano-banana');
+  t.eq(c.fellBack, false);
+});
+
+await check('without Nano Banana 3 it falls back to the Pro image model and says so', async (t) => {
+  const c = await chooseImageModel(without(NB3), {});
   t.eq(c.model, PRO);
   t.eq(c.tier, 'pro');
-  t.eq(c.fellBack, false);
+  t.eq(c.fellBack, true);
 });
 
-await check('without the GA Pro id it uses the Pro preview (still Pro, not a fallback)', async (t) => {
-  const c = await chooseImageModel(without(PRO), {});
+await check('without Nano Banana 3 and the GA Pro id it uses the Pro preview (still a reported fallback)', async (t) => {
+  const c = await chooseImageModel(without(NB3, PRO), {});
   t.eq(c.model, 'gemini-3-pro-image-preview');
-  t.eq(c.fellBack, false);
+  t.eq(c.fellBack, true);
 });
 
-await check('with no Pro model at all it falls back to Flash and says so', async (t) => {
-  const c = await chooseImageModel(without(PRO, 'gemini-3-pro-image-preview'), {});
+await check('with no Nano Banana 3 and no Pro model it falls back to Flash and says so', async (t) => {
+  const c = await chooseImageModel(without(NB3, PRO, 'gemini-3-pro-image-preview'), {});
   t.eq(c.model, 'gemini-3.1-flash-image');
   t.eq(c.fellBack, true);
+});
+
+await check('a newer numbered Nano Banana is picked automatically, ahead of any Pro model', async (t) => {
+  t.eq((await chooseImageModel([NB3, 'gemini-nano-banana-3.1'], {})).model, 'gemini-nano-banana-3.1');
+  t.eq((await chooseImageModel(['gemini-nano-banana-3.1', 'gemini-nano-banana-4'], {})).model, 'gemini-nano-banana-4');
+  t.eq((await chooseImageModel(['gemini-nano-banana-9', 'gemini-nano-banana-10'], {})).model, 'gemini-nano-banana-10');
+  t.eq((await chooseImageModel(['gemini-4-pro-image', NB3], {})).model, NB3);
+});
+
+await check('an older Nano Banana (2.1) never counts as the preferred model', async (t) => {
+  const c = await chooseImageModel(['gemini-nano-banana-2.1', PRO], {});
+  t.eq(c.model, PRO);
+  t.eq(c.fellBack, true);
+  t.ok(!rankImageModels(['gemini-nano-banana-2.1', 'gemini-nano-banana-3-preview']).length, 'neither is a candidate');
 });
 
 await check('Flash preview is the next step down, then any other plain image model', async (t) => {
@@ -93,17 +115,18 @@ await check('versions compare as numbers (3.10 beats 3.9, 4 beats 3.9)', async (
 
 await check('a model that fails the existence probe is skipped and the next tier is used', async (t) => {
   const probed = [];
-  const c = await chooseImageModel(LIVE, { probe: async (m) => { probed.push(m); return m !== PRO; } });
-  t.eq(c.model, 'gemini-3-pro-image-preview');
-  t.eq(c.skipped, [PRO]);
-  t.eq(probed, [PRO, 'gemini-3-pro-image-preview']);
+  const c = await chooseImageModel(LIVE, { probe: async (m) => { probed.push(m); return m !== NB3; } });
+  t.eq(c.model, PRO);
+  t.eq(c.fellBack, true);
+  t.eq(c.skipped, [NB3]);
+  t.eq(probed, [NB3, PRO]);
 });
 
-await check('if every Pro model fails the probe it falls back to Flash and reports it', async (t) => {
-  const c = await chooseImageModel(LIVE, { probe: async (m) => !m.includes('-pro-') });
+await check('if Nano Banana 3 and every Pro model fail the probe it falls back to Flash and reports it', async (t) => {
+  const c = await chooseImageModel(LIVE, { probe: async (m) => m !== NB3 && !m.includes('-pro-') });
   t.eq(c.model, 'gemini-3.1-flash-image');
   t.eq(c.fellBack, true);
-  t.eq(c.skipped, [PRO, 'gemini-3-pro-image-preview']);
+  t.eq(c.skipped, [NB3, PRO, 'gemini-3-pro-image-preview']);
 });
 
 await check('no candidate passes the probe -> a clear error', async (t) => {
@@ -129,7 +152,7 @@ await check('an override that is not in the model list stops the run instead of 
 });
 
 await check('an empty / whitespace override is ignored', async (t) => {
-  t.eq((await chooseImageModel(LIVE, { override: '  ' })).model, PRO);
+  t.eq((await chooseImageModel(LIVE, { override: '  ' })).model, NB3);
 });
 
 // ------------------------------------------------------------------ final image part

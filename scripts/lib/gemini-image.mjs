@@ -4,16 +4,25 @@
 // No I/O here, so scripts/tests/gemini-image.mjs can exercise every decision
 // without network access or spend.
 
-/** Image model families in preference order: Pro first, Flash only as a logged fallback. */
+/**
+ * Image model families in preference order. Nano Banana 3 (gemini-nano-banana-3,
+ * or a newer numbered Nano Banana such as 3.1 or 4) is the model the owner
+ * chose; Pro ("Nano Banana Pro") and then Flash are only logged fallbacks.
+ * Older numbered Nano Bananas (2.1) do not match the first tier.
+ */
 export const IMAGE_TIERS = [
+  { tier: 'nano-banana', re: /^gemini-nano-banana-(?:[3-9]|[1-9]\d+)(?:\.\d+)*$/ },
   { tier: 'pro', re: /^gemini-\d+(?:\.\d+)*-pro-image$/ },
   { tier: 'pro-preview', re: /^gemini-\d+(?:\.\d+)*-pro-image-preview$/ },
   { tier: 'flash', re: /^gemini-\d+(?:\.\d+)*-flash-image$/ },
   { tier: 'flash-preview', re: /^gemini-\d+(?:\.\d+)*-flash-image-preview$/ },
 ];
 
+/** The tier the pipeline is meant to use; anything else is a fallback and is reported. */
+export const PREFERRED_TIER = IMAGE_TIERS[0].tier;
+
 const versionOf = (name) => {
-  const m = name.match(/^gemini-(\d+(?:\.\d+)*)-/);
+  const m = name.match(/^gemini-(?:nano-banana-)?(\d+(?:\.\d+)*)(?:-|$)/);
   return m ? m[1].split('.').map(Number) : [0];
 };
 
@@ -36,9 +45,10 @@ export function normalizeModelId(value) {
 }
 
 /**
- * Every usable image model in the list, best first: Pro, Pro preview, Flash,
- * Flash preview, then (last resort) any other image model. Lite models,
- * Imagen and aliases such as nano-banana-* are never auto-picked.
+ * Every usable image model in the list, best first: Nano Banana 3+, Pro, Pro
+ * preview, Flash, Flash preview, then (last resort) any other image model.
+ * Lite models, Imagen and other nano-banana names (aliases such as
+ * nano-banana-pro-preview, older versions such as 2.1) are never auto-picked.
  */
 export function rankImageModels(names) {
   const ranked = [];
@@ -57,8 +67,8 @@ export function rankImageModels(names) {
  * in the key's model list - a typo would otherwise 404 every design. Without
  * an override, candidates are tried best-first through `probe(model)` (a free
  * existence check; false = unusable) and the first that passes is used.
- * `fellBack` is true whenever the result is not a Pro model, so callers can
- * say so loudly.
+ * `fellBack` is true whenever the result is not from the preferred (Nano
+ * Banana 3) tier, so callers can say so loudly.
  */
 export async function chooseImageModel(names, { override, probe = async () => true } = {}) {
   const forced = normalizeModelId(override);
@@ -69,12 +79,12 @@ export async function chooseImageModel(names, { override, probe = async () => tr
   const skipped = [];
   for (const { model, tier } of rankImageModels(names)) {
     if (await probe(model)) {
-      const fellBack = !tier.startsWith('pro');
+      const fellBack = tier !== PREFERRED_TIER;
       return {
         model,
         tier,
         fellBack,
-        reason: fellBack ? 'no usable Pro image model - FELL BACK to a lower tier' : `newest ${tier} image model`,
+        reason: fellBack ? 'no usable Nano Banana 3 model - FELL BACK to a lower tier' : `newest ${tier} image model`,
         skipped,
       };
     }
