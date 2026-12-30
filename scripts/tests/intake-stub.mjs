@@ -128,6 +128,7 @@ const base = (n = 1) => ({ models: LIVE, responses: designs(n), board: [BOARD_HD
 const okImage = { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/jpeg', data: PIXEL } }] }, finishReason: 'STOP' }] };
 const busy = { error: { code: 503, message: 'The model is overloaded. Please try again later.', status: 'UNAVAILABLE' } };
 const CREDITS = { code: 429, message: 'Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing.', status: 'RESOURCE_EXHAUSTED' };
+const BILLING_403 = { code: 403, message: 'Your billing account has a payment or verification issue. Check your billing details at https://aistudio.google.com/billing to restore service. For more information, see https://aistudio.google.com/docs/troubleshooting#project-unavailable.', status: 'PERMISSION_DENIED' };
 const QUOTA = { error: { code: 429, message: 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.', status: 'RESOURCE_EXHAUSTED' } };
 const nf = (m) => ({ error: { code: 404, message: `models/${m} is not found for API version v1beta` } });
 
@@ -230,6 +231,18 @@ try {
     t.has(r.out, 'intake: STOPPED - GEMINI_BILLING');
     t.has(r.out, 'intake: billing alert emailed');
     t.has(r.notify[0]?.subject || '', 'ACTION NEEDED: CHD image generation stopped');
+    t.eq(imageCalls(r).length, 0, 'no image was generated');
+  });
+
+  await scenario('the billing-account 403 ("payment or verification issue", 30 Dec 2026) stops at once like depleted credits - no busy retries, alert e-mail, exit 2', (t) => {
+    const r = run({ ...base(2), textError: BILLING_403 });
+    t.eq(r.code, 2);
+    t.has(r.out, 'intake: STOPPED');
+    t.has(r.out, 'GEMINI_BILLING');
+    t.has(r.out, 'intake: billing alert emailed');
+    t.hasNot(r.out, 'busy (403)', 'a refusal is never waited out as "busy"');
+    t.hasNot(r.out, 'trying next', 'the other text models are not tried one by one');
+    t.hasNot(r.out, 'NEW CHD-CH-2402', 'the next design is not started');
     t.eq(imageCalls(r).length, 0, 'no image was generated');
   });
 

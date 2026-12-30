@@ -123,7 +123,25 @@ export function pickFinalImagePart(body) {
 export function isBillingError(e) {
   if (Number(e?.code) === 402) return true; // HTTP 402 Payment Required
   const text = String(e && e.message ? e.message : JSON.stringify(e || ''));
-  return /prepayment credits|credits are depleted|enable billing|billing (account )?(is )?(not (enabled|active)|disabled|inactive|required)|"code":\s*402/i.test(text);
+  // "Your billing account has a payment or verification issue" is a 403 (30 Dec 2026):
+  // it refuses every model until someone fixes the billing details, like a 402.
+  return /prepayment credits|credits are depleted|enable billing|billing (account )?(is )?(not (enabled|active)|disabled|inactive|required)|billing account has a payment|payment or verification issue|"code":\s*402/i.test(text);
+}
+
+/**
+ * True for a busy/overloaded/rate-limited reply worth waiting out. A refusal
+ * (400/401/403/404) never is. Only the status and the message text are read,
+ * with links removed: the 30 Dec 2026 billing 403 linked to
+ * ".../troubleshooting#project-unavailable", and matching "UNAVAILABLE" in that
+ * link made every model retry a permanent refusal for two minutes.
+ */
+export function isTransientGeminiError(error) {
+  if (!error) return false;
+  const code = Number(error.code);
+  if ([429, 500, 503, 504].includes(code)) return true;
+  if ([400, 401, 403, 404].includes(code)) return false;
+  const text = `${error.status || ''} ${String(error.message || '').replace(/https?:\/\/\S+/g, '')}`;
+  return /UNAVAILABLE|Deadline|overloaded|RESOURCE_EXHAUSTED|INTERNAL/i.test(text);
 }
 
 /** Seconds Google asks us to wait (google.rpc.RetryInfo "37s"), or 0. Capped so a bad value cannot stall a run. */

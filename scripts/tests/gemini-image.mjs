@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import {
   chooseImageModel,
   isBillingError,
+  isTransientGeminiError,
   normalizeModelId,
   pickFinalImagePart,
   rankImageModels,
@@ -211,6 +212,26 @@ await check("Google's ordinary quota/rate-limit 429 is NOT a billing error (it m
   t.ok(!isBillingError(new Error(`gemini gemini-3-pro-image: ${JSON.stringify(quota)}`)));
   t.ok(!isBillingError({ code: 503, message: 'The model is overloaded. Please try again later.', status: 'UNAVAILABLE' }));
   t.ok(!isBillingError(null));
+});
+
+await check('the billing-account 403 ("payment or verification issue") is a billing error and never "busy"', async (t) => {
+  const err = { code: 403, message: 'Your billing account has a payment or verification issue. Check your billing details at https://aistudio.google.com/billing to restore service. For more information, see https://aistudio.google.com/docs/troubleshooting#project-unavailable.', status: 'PERMISSION_DENIED' };
+  t.ok(isBillingError(err));
+  t.ok(isBillingError(new Error(`gemini gemini-flash-latest: ${JSON.stringify(err)}`)));
+  t.ok(!isTransientGeminiError(err), 'the "#project-unavailable" link does not make it look busy');
+});
+
+await check('busy, overloaded and rate-limited replies are waited out; refusals are not', async (t) => {
+  t.ok(isTransientGeminiError({ code: 503, message: 'This model is currently experiencing high demand.', status: 'UNAVAILABLE' }));
+  t.ok(isTransientGeminiError({ code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED' }));
+  t.ok(isTransientGeminiError({ code: 500, message: 'Internal error', status: 'INTERNAL' }));
+  t.ok(isTransientGeminiError({ code: 499, message: 'Deadline expired before operation could complete.' }));
+  t.ok(isTransientGeminiError({ message: 'The model is overloaded.' }), 'no code: judged by the text');
+  t.ok(!isTransientGeminiError({ code: 403, message: 'Permission denied', status: 'PERMISSION_DENIED' }));
+  t.ok(!isTransientGeminiError({ code: 404, message: 'models/x is not found', status: 'NOT_FOUND' }));
+  t.ok(!isTransientGeminiError({ code: 400, message: 'see https://example.com/unavailable', status: 'INVALID_ARGUMENT' }));
+  t.ok(!isTransientGeminiError({ message: 'see https://example.com/#project-unavailable' }), 'a link alone is not a busy signal');
+  t.ok(!isTransientGeminiError(null));
 });
 
 await check('RetryInfo delays are read and capped', async (t) => {

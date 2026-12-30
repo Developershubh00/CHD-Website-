@@ -37,7 +37,7 @@ import path from 'path';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { writeCardImage } from './lib/card-image.mjs';
-import { chooseImageModel, isBillingError, pickFinalImagePart, retryDelaySeconds } from './lib/gemini-image.mjs';
+import { chooseImageModel, isBillingError, isTransientGeminiError, pickFinalImagePart, retryDelaySeconds } from './lib/gemini-image.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -398,9 +398,7 @@ function geminiCall(model, parts) {
   for (let attempt = 1; ; attempt++) {
     body = curlJson(url, { contents: [{ parts }] });
     if (body.error && isBillingError(body.error)) throw new Error(`GEMINI_BILLING: ${JSON.stringify(body.error).slice(0, 200)}`);
-    const transient = body.error && (
-      [429, 500, 503, 504].includes(body.error.code) ||
-      /UNAVAILABLE|Deadline|overloaded|RESOURCE_EXHAUSTED|INTERNAL/i.test(JSON.stringify(body.error)));
+    const transient = isTransientGeminiError(body.error);
     if (!transient || attempt >= 4) break;
     const waitSec = attempt * 20;
     console.log(`  gemini ${model} busy (${body.error.code}), waiting ${waitSec}s then retrying (${attempt}/4)...`);
@@ -492,8 +490,7 @@ async function generateLifestyle(model, prompt, imageBase64, mimeType) {
     if (body.error && isBillingError(body.error)) throw new Error(`GEMINI_BILLING: ${JSON.stringify(body.error).slice(0, 200)}`);
     let waitSec = 0;
     if (body.error) {
-      const transient = [429, 500, 503, 504].includes(body.error.code) ||
-        /UNAVAILABLE|Deadline|overloaded|RESOURCE_EXHAUSTED|INTERNAL/i.test(JSON.stringify(body.error));
+      const transient = isTransientGeminiError(body.error);
       overloaded = transient;
       if (!transient || busyRetries >= BUSY_WAITS.length) break;
       waitSec = Math.max(BUSY_WAITS[busyRetries], retryDelaySeconds(body.error));
